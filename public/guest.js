@@ -113,7 +113,7 @@
     const n = list.items.length;
     header(`<div><h1>${esc(list.name)}</h1>${list.note ? `<p>${esc(list.note)}</p>` : ''}</div>`,
       `<div class="t"><small>Wishbox</small><b>${esc(list.name)}</b></div>${n ? `<span class="n">${n} ${n === 1 ? 'gift' : 'gifts'} left</span>` : ''}`);
-    let h = '<div id="hspace"></div>';
+    let h = `<div id="hspace"></div><button class="mine-btn" id="mine">${gift}<span>Already reserved a gift? <b>Find it with your number</b></span></button>`;
     if (!n) {
       h += list.total
         ? `<div class="empty"><h3>Every gift has been reserved</h3>Thank you all. Nothing left to pick right now.</div>`
@@ -124,6 +124,7 @@
       <div class="grid" id="grid"></div>`;
     }
     app.innerHTML = h;
+    $('mine').onclick = mineForm;
     if (n) {
       cards();
       // Sorting only redraws the cards, so the page doesn't jump while the sort buttons are pinned
@@ -178,9 +179,42 @@
             else err.textContent = problem(x);
             return;
           }
+          try { localStorage.setItem(mobileKey, m); } catch (_) {}
           close();
           await load();
-          open(`<div class="done">${gift}<h2>Thank you, ${esc(n.split(' ')[0])}!</h2><p>${c > 1 ? `${c} pieces of “${esc(it.name)}” are reserved for you.` : `“${esc(it.name)}” is reserved for you.`}</p>${it.link ? `<a class="btn" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">Open the shop link</a>` : ''}<button class="btn primary" data-close>Done</button></div>`);
+          open(`<div class="done">${gift}<h2>Thank you, ${esc(n.split(' ')[0])}!</h2><p>${c > 1 ? `${c} pieces of “${esc(it.name)}” are reserved for you.` : `“${esc(it.name)}” is reserved for you.`}</p>${it.link ? `<a class="btn" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">Open the shop link</a>` : ''}<p class="hint">Need the link again later? Open this list and tap “Find it with your number”.</p><button class="btn primary" data-close>Done</button></div>`);
+        });
+      };
+    });
+  }
+
+  /* A guest who comes back types their mobile number and gets the gifts they reserved here, with the shop links */
+  const mobileKey = 'wb.mobile';
+  function mineForm() {
+    let saved = '';
+    try { saved = localStorage.getItem(mobileKey) || ''; } catch (_) {}
+    open(`<div class="eyebrow">Your reservations</div><h2>Find the gift you reserved</h2>
+    <p>Enter the mobile number you used when you reserved.</p>
+    <form id="mf" novalidate>
+      <div class="field"><label for="mm">Mobile number</label><input id="mm" type="tel" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx" maxlength="18" value="${esc(saved)}"></div>
+      <div class="err" id="me" role="alert"></div>
+      <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary" id="mgo">Find my gifts</button></div>
+    </form>
+    <div id="mres" class="mine-res"></div>`, () => {
+      $('mf').onsubmit = e => {
+        e.preventDefault();
+        const m = $('mm').value.trim(), err = $('me'), out = $('mres');
+        if (!/^\+?[0-9 ]{8,17}$/.test(m)) { err.textContent = 'Please enter a valid mobile number, e.g. 01012345678.'; return; }
+        err.textContent = '';
+        busy($('mgo'), async () => {
+          let r;
+          try { r = await api('POST', `/api/l/${encodeURIComponent(slug)}/mine`, { mobile: m }); }
+          catch (x) { out.innerHTML = ''; err.textContent = x.status === 404 ? 'This list isn\'t available anymore.' : problem(x); return; }
+          if (!r.items.length) { out.innerHTML = `<p class="mine-none">No reservations on this list for this number. Check the number you used.</p>`; return; }
+          try { localStorage.setItem(mobileKey, m); } catch (_) {}
+          out.innerHTML = r.items.map(it => `<div class="mine-item"><div class="thumb">${it.photo ? `<img src="${esc(it.photo)}" alt="">` : gift}</div>
+            <div class="mi-t"><b>${esc(it.name)}</b><span>${it.count > 1 ? `${it.count} pieces` : 'Reserved'}${it.price !== null ? ` · ${money(it.price)}${it.count > 1 ? ' each' : ''}` : ''}</span></div>
+            ${it.link ? `<a class="btn primary" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">Open shop link</a>` : '<span class="mi-nolink">No shop link</span>'}</div>`).join('');
         });
       };
     });

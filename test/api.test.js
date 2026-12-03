@@ -82,6 +82,17 @@ test('admins are told the public address for guest links', async () => {
   } finally { s.close(); }
 });
 
+test('a guest finds what they reserved by their mobile number', async () => {
+  const mine = await call('POST', `/api/l/${slug}/mine`, { mobile: '+20 101 234 5678' }, { auth: false });
+  assert.equal(mine.status, 200);
+  assert.deepEqual(mine.body.items.map(i => [i.name, i.count, i.link]), [['Monitor', 1, '']]);
+  assert.equal(mine.body.items[0].mobile, undefined);
+  assert.deepEqual((await call('POST', `/api/l/${slug}/mine`, { mobile: '01198765432' }, { auth: false })).body.items.map(i => [i.name, i.count, i.link]), [['Diapers', 3, 'https://shop.example/d']]);
+  assert.deepEqual((await call('POST', `/api/l/${slug}/mine`, { mobile: '01099999999' }, { auth: false })).body.items, []);
+  assert.equal((await call('POST', `/api/l/${slug}/mine`, { mobile: 'abc' }, { auth: false })).status, 400);
+  assert.equal((await call('POST', `/api/l/zzzzzzzz/mine`, { mobile: '01198765432' }, { auth: false })).body.items.length, 0);
+});
+
 test('cannot reserve more than is left', async () => {
   const over = await call('POST', `/api/l/${slug}/items/${diapers}/reserve`, { name: 'Mona', mobile: '01000000000', count: 8 }, { auth: false });
   assert.equal(over.status, 409);

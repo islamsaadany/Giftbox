@@ -9,6 +9,7 @@ Gift lists you share with a link. An admin gives each person a username and pass
 - **Colour**: each user picks a colour theme (pink, light blue, teal, green, purple, orange) under **Colour**. Their guests see their lists in it too.
 - **Admins**: the accounts named in `ADMIN_USERS`, or only those listed in `ADMINS` when it is set. They get a **Users** page to create users, open any user's lists and change them like the owner can (gifts, reservations, name, collaborators, delete), set a new password for anyone, and delete users. There is no sign-up. Admins can also keep lists of their own.
 - **Guests**: `/l/<slug>`, a random 8-character link per list. The guest API never returns reservations, names or mobiles.
+- **Coming back**: a guest who already reserved taps **Find it with your number** on the list, types the mobile number they reserved with, and sees the gifts they reserved on that list with their shop links. Numbers match on their last 10 digits, so `01012345678` and `+20 101 234 5678` are the same. Only the gifts are shown, never names. The number is remembered on that phone and filled in next time. Lookups are limited to 30 an hour per address.
 
 ## Publish on Vercel
 
