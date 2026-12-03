@@ -141,6 +141,18 @@ a.btn{color:inherit;display:inline-block;text-decoration:none}
 .hslim .n{flex:none;font-size:12px;font-weight:600;color:var(--accent-deep);background:var(--surface);padding:5px 10px;border-radius:999px}
 /* a little wider than the cards so their soft shadow doesn't peek out beside the pinned bar */
 .sortwrap{position:sticky;top:var(--slim-h,0px);z-index:10;background:var(--bg);padding:10px 6px 8px;margin-inline:-6px}
+.mine-btn{display:flex;align-items:center;gap:10px;width:100%;margin-top:12px;border:1px dashed var(--accent);background:var(--surface);color:var(--ink);border-radius:12px;padding:10px 14px;font-size:14px;text-align:left}
+.mine-btn svg{flex:none;width:22px;height:22px;color:var(--accent)}
+.mine-btn b{color:var(--accent-deep);font-weight:600}
+.mine-res{display:grid;gap:10px}
+.mine-res:empty{display:none}
+.mine-item{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px}
+.mine-item .thumb{width:52px;height:52px}
+.mine-item .mi-t{display:grid;gap:2px;overflow-wrap:anywhere}
+.mine-item .mi-t span,.mi-nolink{font-size:13px;color:var(--muted)}
+.mine-item .btn,.mi-nolink{grid-column:1/-1;text-align:center}
+.mine-none{font-size:14px}
+.done .hint{font-size:13px}
 .segsort{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:3px}
 .segsort button{border:0;background:none;border-radius:9px;padding:8px 4px;font-size:12px;font-weight:600;color:var(--muted)}
 .segsort button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}

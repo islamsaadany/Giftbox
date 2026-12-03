@@ -163,6 +163,7 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
 
   /* ---------- accounts and sessions ---------- */
   const reserveLimit = limiter(40, 60 * 60 * 1000);
+  const lookupLimit = limiter(30, 60 * 60 * 1000);
   let dummyHash; // checked when the name is unknown, so both cases take the same time
 
   const cookieToken = req => {
@@ -474,6 +475,26 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
     });
     reserveLimit.hit(req.ip);
     res.status(201).json({ ok: true });
+  });
+
+  /* A guest who comes back finds what they reserved on this list by their mobile number.
+     Only the gifts are returned (no names). Numbers match on their last 10 digits, so 01012345678 and +201012345678 are the same. */
+  app.post('/api/l/:slug/mine', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (lookupLimit.over(req.ip)) throw new HttpError(429, 'too_many_attempts');
+    if (!slugOk(req.params.slug)) throw new HttpError(404, 'not_found');
+    const mobileRaw = typeof req.body?.mobile === 'string' ? req.body.mobile.trim() : '';
+    if (!/^\+?[0-9 ]{8,17}$/.test(mobileRaw)) throw bad('bad_mobile');
+    lookupLimit.hit(req.ip);
+    const tail = mobileRaw.replace(/\D/g, '').slice(-10);
+    const found = await rows(`
+      SELECT i.id, i.name, i.price_egp, i.shop_url, i.photo, SUM(r.count)::int AS count
+      FROM reservations r JOIN items i ON i.id = r.item_id JOIN lists l ON l.id = i.list_id
+      WHERE l.slug = $1 AND RIGHT(regexp_replace(r.guest_mobile, '[^0-9]', '', 'g'), 10) = $2
+      GROUP BY i.id ORDER BY MIN(r.created_at)`, [req.params.slug, tail]);
+    res.json({
+      items: found.map(i => ({ id: i.id, name: i.name, price: i.price_egp, link: i.shop_url || '', photo: photos.url(i.photo), count: i.count })),
+    });
   });
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'not_found' }));
