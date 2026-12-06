@@ -93,6 +93,44 @@ test('a guest finds what they reserved by their mobile number', async () => {
   assert.equal((await call('POST', `/api/l/zzzzzzzz/mine`, { mobile: '01198765432' }, { auth: false })).body.items.length, 0);
 });
 
+test("\"We'll buy it\" gifts: guests get the InstaPay link and never the shop link", async () => {
+  const PAY = 'https://ipn.eg/S/someone/instapay/abc123';
+  const l = (await call('POST', '/api/admin/lists', { name: 'Home', payLink: 'javascript:alert(1)' }));
+  assert.equal(l.status, 400);
+  const id = (await call('POST', '/api/admin/lists', { name: 'Home', payLink: PAY })).body.id;
+  const home = () => call('GET', '/api/admin/lists').then(r => r.body.lists.find(x => x.id === id));
+  assert.equal((await home()).payLink, PAY);
+  // The price is what guests transfer, so it's needed
+  assert.equal((await call('POST', `/api/admin/lists/${id}/items`, { name: 'Plates', weBuy: true })).body.error, 'price_needed');
+  const plates = (await call('POST', `/api/admin/lists/${id}/items`, { name: 'Plates', price: 2800, link: 'https://shop.example/plates', weBuy: true })).body.id;
+  const lamp = (await call('POST', `/api/admin/lists/${id}/items`, { name: 'Lamp', price: 1200, link: 'https://shop.example/lamp' })).body.id;
+  const it = (await home()).items.find(i => i.id === plates);
+  assert.equal(it.weBuy, true);
+  assert.equal(it.link, 'https://shop.example/plates'); // the owner still has it
+  assert.equal((await call('PATCH', '/api/admin/items/' + plates, { price: null })).body.error, 'price_needed');
+
+  const s = (await home()).slug;
+  const g = (await call('GET', '/api/l/' + s, null, { auth: false })).body;
+  assert.equal(g.payLink, PAY);
+  assert.deepEqual(g.items.map(i => [i.name, i.weBuy, i.link]).sort(), [['Lamp', false, 'https://shop.example/lamp'], ['Plates', true, '']]);
+  assert.ok(!JSON.stringify(g).includes('shop.example/plates'));
+
+  assert.equal((await call('POST', `/api/l/${s}/items/${plates}/reserve`, { name: 'Mona', mobile: '01012345678' }, { auth: false })).status, 201);
+  const mine = (await call('POST', `/api/l/${s}/mine`, { mobile: '01012345678' }, { auth: false })).body;
+  assert.equal(mine.payLink, PAY);
+  assert.deepEqual(mine.items.map(i => [i.name, i.weBuy, i.link]), [['Plates', true, '']]);
+
+  // Editing the list without sending the link keeps it; an empty one removes it
+  assert.equal((await call('PATCH', '/api/admin/lists/' + id, { name: 'Home 2' })).status, 200);
+  assert.equal((await home()).payLink, PAY);
+  assert.equal((await call('PATCH', '/api/admin/lists/' + id, { name: 'Home 2', payLink: '' })).status, 200);
+  assert.equal((await home()).payLink, '');
+  // Turned off, it's an ordinary gift again
+  assert.equal((await call('PATCH', '/api/admin/items/' + plates, { weBuy: false })).status, 200);
+  assert.equal((await home()).items.find(i => i.id === plates).weBuy, false);
+  await call('DELETE', '/api/admin/lists/' + id);
+});
+
 test('cannot reserve more than is left', async () => {
   const over = await call('POST', `/api/l/${slug}/items/${diapers}/reserve`, { name: 'Mona', mobile: '01000000000', count: 8 }, { auth: false });
   assert.equal(over.status, 409);

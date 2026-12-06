@@ -290,3 +290,17 @@ body.previewing .toast{bottom:calc(76px + env(safe-area-inset-bottom,0px))}
 .center{max-width:380px;margin:12vh auto 0}
 .center .panel h1{font-size:24px}
 .center p{margin:0;color:var(--muted)}
+
+/* "We'll buy it" gifts: a tag on the picture, a line in the guest's form, a switch in the item form */
+.webuy{position:absolute;left:6px;top:6px;background:var(--surface);color:var(--accent-deep);font-size:11px;font-weight:600;line-height:1;padding:5px 8px;border-radius:999px}
+.webuy-line{color:var(--ink)!important;background:var(--accent-soft);border-radius:12px;padding:12px;font-size:14px}
+.done .btn.primary{width:100%;text-align:center}
+.switchrow{display:flex;align-items:center;justify-content:space-between;gap:12px;border-radius:12px;padding:12px;background:var(--accent-soft);cursor:pointer}
+.switchrow span{display:grid;gap:2px;min-width:0}
+.switchrow b{font-size:14px}
+.switchrow small{font-size:12px;color:var(--muted)}
+.switchrow input{flex:none;appearance:none;-webkit-appearance:none;margin:0;width:46px;height:28px;border-radius:999px;background:var(--line);position:relative;cursor:pointer;transition:background .15s}
+.switchrow input::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgb(0 0 0 / .25);transition:transform .15s}
+.switchrow input:checked{background:var(--accent)}
+.switchrow input:checked::after{transform:translateX(18px)}
+.sheet form > .hint{font-size:12px;color:var(--accent-deep)}
