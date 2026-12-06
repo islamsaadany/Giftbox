@@ -139,7 +139,7 @@
     };
     open(`<h2>${esc(l.name)}</h2><div class="menu">
       ${lists.length > 1 ? `<button class="btn ic" id="menu-switch">${icons.swap}Switch list</button>` : ''}
-      <button class="btn ic" id="edit-list">${icons.pen}Rename list</button>
+      <button class="btn ic" id="edit-list">${icons.pen}Edit list</button>
       <button class="btn ic" id="menu-colour">${icons.drop}List colour</button>
       ${full(l) ? `<button class="btn ic" id="collab">${icons.people}Collaborators</button>` : ''}
       <a class="btn ic" href="/l/${esc(l.slug)}#preview"${previewTab()} data-close>${icons.eye}Preview as guest</a>
@@ -163,7 +163,7 @@
     if (!lf) return `<span class="pill taken">${it.qty > 1 ? 'Fully reserved' : 'Reserved'}</span>`;
     return `<span class="pill taken">${r} of ${it.qty} reserved</span>`;
   }
-  const pic = it => `<div class="pic">${it.photo ? `<img src="${esc(it.photo)}" alt="" loading="lazy">` : gift}${it.qty > 1 ? `<span class="qty">${it.qty} total</span>` : ''}</div>`;
+  const pic = it => `<div class="pic">${it.photo ? `<img src="${esc(it.photo)}" alt="" loading="lazy">` : gift}${it.weBuy ? '<span class="webuy">We\'ll buy it</span>' : ''}${it.qty > 1 ? `<span class="qty">${it.qty} total</span>` : ''}</div>`;
 
   function render() {
     const l = cur();
@@ -315,23 +315,26 @@
   }
 
   function listForm(l) {
-    open(`<h2>${l ? 'Rename list' : 'New list'}</h2>
+    open(`<h2>${l ? 'Edit list' : 'New list'}</h2>
     <form id="lf" novalidate>
       <div class="field"><label for="ln">List name</label><input id="ln" maxlength="60" placeholder="e.g. Birthday 2027" value="${esc(l?.name || '')}"></div>
       <div class="field"><label for="lnote">Message to guests <i>(optional)</i></label><input id="lnote" maxlength="160" value="${esc(l?.note || '')}"></div>
+      <div class="field"><label for="lpay">InstaPay link <i>(optional)</i></label><input id="lpay" type="url" inputmode="url" placeholder="https://ipn.eg/S/…" maxlength="500" value="${esc(l?.payLink || '')}">
+        <span class="hint">Guests pay with it for gifts marked “We'll buy it”.</span></div>
       <div class="err" id="le" role="alert"></div>
       <div class="actions">${l && full(l) ? '<button type="button" class="btn danger left" id="ldel">Delete list</button>' : ''}<button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary" id="lgo">${l ? 'Save' : 'Create list'}</button></div>
     </form>`, () => {
       $('lf').onsubmit = e => {
         e.preventDefault();
-        const name = $('ln').value.trim(), note = $('lnote').value.trim(), err = $('le');
+        const name = $('ln').value.trim(), note = $('lnote').value.trim(), payLink = $('lpay').value.trim(), err = $('le');
         if (!name) { err.textContent = 'Give the list a name.'; return; }
+        if (payLink && !/^https?:\/\/\S+\.\S+/.test(payLink)) { err.textContent = 'The InstaPay link should start with https://'; return; }
         busy($('lgo'), async () => {
           try {
-            if (l) await call('PATCH', '/api/admin/lists/' + l.id, { name, note });
-            else { const r = await call('POST', '/api/admin/lists', { name, note }); pick(r.id); filter = 'all'; }
+            if (l) await call('PATCH', '/api/admin/lists/' + l.id, { name, note, payLink });
+            else { const r = await call('POST', '/api/admin/lists', { name, note, payLink }); pick(r.id); filter = 'all'; }
             close(); await refresh(); toast(l ? 'List saved' : 'List created');
-          } catch (x) { if ($('le')) $('le').textContent = problem(x); }
+          } catch (x) { if ($('le')) $('le').textContent = x.code === 'bad_pay_link' ? 'The InstaPay link should start with https://' : problem(x); }
         });
       };
       const d = $('ldel');
@@ -400,6 +403,8 @@
       <div class="field"><label for="iq">Quantity</label><input id="iq" type="number" inputmode="numeric" min="1" max="999" value="${it?.qty || 1}"></div></div>
       <div class="field"><label for="il">Shop link</label><input id="il" type="url" inputmode="url" placeholder="https://" maxlength="2000" value="${esc(it?.link || '')}">
         <div class="linkrow"><button type="button" class="btn ghost" id="lfetch">Get picture and price from link</button><span class="hint" id="lst" role="status"></span></div></div>
+      <label class="switchrow"><span><b>We'll buy it</b><small>Guests transfer the price with InstaPay and don't see the shop link</small></span><input type="checkbox" id="iwb" role="switch"${it?.weBuy ? ' checked' : ''}></label>
+      <p class="hint" id="iwbh" ${it?.weBuy && !cur().payLink ? '' : 'hidden'}>Add your InstaPay link to this list (More → Edit list) so guests can pay.</p>
       <div class="field"><label for="iph">Picture</label><div class="photo-pick"><div class="thumb" id="th">${thumb(it?.photo)}</div>
         <div class="side"><input id="iph" type="file" accept="image/*"><button type="button" class="btn ghost" id="pph">Paste picture</button><button type="button" class="btn ghost" id="rmph" ${it?.photo ? '' : 'hidden'}>Remove picture</button></div></div>
         <span class="hint">The shop link can fill this in. Or copy a picture or screenshot and paste it here (Ctrl+V / ⌘V), or choose a file.</span></div>
@@ -411,6 +416,7 @@
         try { photo = await shrink(f); th.innerHTML = thumb(photo); rm.hidden = false; err.textContent = ''; }
         catch (_) { err.textContent = 'That picture couldn’t be read. Try a JPG or PNG.'; }
       };
+      $('iwb').onchange = () => { $('iwbh').hidden = !($('iwb').checked && !cur().payLink); };
       $('iph').onchange = e => { const f = e.target.files[0]; if (f) use(f); };
       /* Ask the server what the shop page says. Typing or pasting a link fills only what is still empty;
          the button also replaces the picture and the price. The name is only ever filled when empty. */
@@ -467,13 +473,14 @@
       rm.onclick = () => { photo = null; th.innerHTML = gift; rm.hidden = true; $('iph').value = ''; };
       $('if').onsubmit = e => {
         e.preventDefault();
-        const name = $('in').value.trim(), price = $('ip').value.trim(), qty = parseInt($('iq').value, 10) || 1, link = $('il').value.trim();
+        const name = $('in').value.trim(), price = $('ip').value.trim(), qty = parseInt($('iq').value, 10) || 1, link = $('il').value.trim(), weBuy = $('iwb').checked;
         if (!name) { err.textContent = 'Add a name for the item.'; return; }
+        if (weBuy && price === '') { err.textContent = 'Add the price: it’s what guests transfer.'; return; }
         if (price !== '' && !(Number(price) >= 0)) { err.textContent = 'The price should be a number.'; return; }
         if (qty < 1 || qty > 999) { err.textContent = 'Quantity should be between 1 and 999.'; return; }
         if (link && !/^https?:\/\/\S+\.\S+/.test(link)) { err.textContent = 'The shop link should start with https://'; return; }
         if (it && qty < resN(it)) { err.textContent = resN(it) + ' pieces are already reserved, so the quantity can’t be lower than that.'; return; }
-        const data = { name, price: price === '' ? null : Number(price), qty, link };
+        const data = { name, price: price === '' ? null : Number(price), qty, link, weBuy };
         if (photo !== undefined) data.photo = photo;
         busy($('igo'), async () => {
           try {
@@ -486,6 +493,7 @@
               : x.code === 'photo_too_big' || x.code === 'bad_photo' ? 'That picture couldn’t be saved. Try another one.'
               : x.code === 'photo_store_failed' ? 'The picture storage refused the upload: ' + (x.data.detail || 'unknown reason')
               : x.code === 'bad_link' ? 'The shop link should start with https://'
+              : x.code === 'price_needed' ? 'Add the price: it’s what guests transfer.'
               : problem(x);
           }
         });

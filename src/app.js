@@ -97,6 +97,15 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
     if (s.length > max) throw bad(code);
     return s;
   };
+  // An http(s) address, or '' when empty
+  const url = (v, max, code) => {
+    const link = text(v, max, code);
+    if (link) {
+      let u; try { u = new URL(link); } catch { throw bad(code); }
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') throw bad(code);
+    }
+    return link;
+  };
   const idParam = v => { if (!/^\d{1,9}$/.test(v)) throw new HttpError(404, 'not_found'); return Number(v); };
 
   async function savePhoto(dataUrl) {
@@ -130,14 +139,8 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
       if (!Number.isInteger(n) || n < 1 || n > 999) throw bad('bad_qty');
       out.quantity = n;
     }
-    if (!partial || b.link !== undefined) {
-      const link = text(b.link, 2000, 'bad_link');
-      if (link) {
-        let u; try { u = new URL(link); } catch { throw bad('bad_link'); }
-        if (u.protocol !== 'http:' && u.protocol !== 'https:') throw bad('bad_link');
-      }
-      out.shop_url = link || null;
-    }
+    if (!partial || b.link !== undefined) out.shop_url = url(b.link, 2000, 'bad_link') || null;
+    if (!partial || b.weBuy !== undefined) out.we_buy = b.weBuy === true;
     return out;
   }
 
@@ -257,8 +260,8 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
   // The lists a user owns or collaborates on, with their items and reservations
   async function listsOf(userId) {
     const [lists, items, resv, collabs] = await Promise.all([
-      rows(`SELECT l.id, l.slug, l.name, l.note, l.theme, l.user_id, o.name AS owner FROM lists l LEFT JOIN users o ON o.id = l.user_id WHERE ${can(1)} ORDER BY l.created_at, l.id`, [userId]),
-      rows(`SELECT i.id, i.list_id, i.name, i.price_egp, i.quantity, i.shop_url, i.photo FROM items i JOIN lists l ON l.id = i.list_id WHERE ${can(1)} ORDER BY i.id DESC`, [userId]),
+      rows(`SELECT l.id, l.slug, l.name, l.note, l.theme, l.pay_link, l.user_id, o.name AS owner FROM lists l LEFT JOIN users o ON o.id = l.user_id WHERE ${can(1)} ORDER BY l.created_at, l.id`, [userId]),
+      rows(`SELECT i.id, i.list_id, i.name, i.price_egp, i.quantity, i.shop_url, i.photo, i.we_buy FROM items i JOIN lists l ON l.id = i.list_id WHERE ${can(1)} ORDER BY i.id DESC`, [userId]),
       rows(`SELECT r.id, r.item_id, r.guest_name, r.guest_mobile, r.count, r.created_at FROM reservations r
             JOIN items i ON i.id = r.item_id JOIN lists l ON l.id = i.list_id WHERE ${can(1)} ORDER BY r.created_at, r.id`, [userId]),
       rows(`SELECT c.list_id, u.id, u.name FROM list_collaborators c JOIN users u ON u.id = c.user_id JOIN lists l ON l.id = c.list_id WHERE ${can(1)} ORDER BY u.name_key`, [userId]),
@@ -269,10 +272,10 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
       byItem.get(r.item_id).push({ id: r.id, name: r.guest_name, mobile: r.guest_mobile, count: r.count, at: Number(r.created_at) });
     }
     return lists.map(l => ({
-      id: l.id, slug: l.slug, name: l.name, note: l.note, theme: l.theme || 'pink', owner: l.owner || '', mine: l.user_id === userId,
+      id: l.id, slug: l.slug, name: l.name, note: l.note, theme: l.theme || 'pink', payLink: l.pay_link || '', owner: l.owner || '', mine: l.user_id === userId,
       collaborators: collabs.filter(c => c.list_id === l.id).map(c => ({ id: c.id, name: c.name })),
       items: items.filter(i => i.list_id === l.id).map(i => ({
-        id: i.id, name: i.name, price: i.price_egp, qty: i.quantity, link: i.shop_url || '', photo: photos.url(i.photo),
+        id: i.id, name: i.name, price: i.price_egp, qty: i.quantity, link: i.shop_url || '', photo: photos.url(i.photo), weBuy: i.we_buy,
         reservations: byItem.get(i.id) || [],
       })),
     }));
@@ -281,9 +284,10 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
 
   admin.post('/lists', async (req, res) => {
     const name = text(req.body?.name, 60, 'bad_name', true), note = text(req.body?.note, 160, 'bad_note');
+    const payLink = url(req.body?.payLink, 500, 'bad_pay_link') || null;
     for (let attempt = 0; attempt < 5; attempt++) {
-      const r = await one('INSERT INTO lists (slug, name, note, created_at, user_id, theme) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (slug) DO NOTHING RETURNING id',
-        [newSlug(), name, note, Date.now(), req.user.id, 'pink']);
+      const r = await one('INSERT INTO lists (slug, name, note, created_at, user_id, theme, pay_link) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (slug) DO NOTHING RETURNING id',
+        [newSlug(), name, note, Date.now(), req.user.id, 'pink', payLink]);
       if (r) return res.status(201).json({ id: r.id });
     }
     throw new Error('could not make a unique slug');
@@ -291,7 +295,10 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
 
   admin.patch('/lists/:id', async (req, res) => {
     const name = text(req.body?.name, 60, 'bad_name', true), note = text(req.body?.note, 160, 'bad_note');
-    const r = await db.query(`UPDATE lists l SET name = $1, note = $2 WHERE l.id = $3 AND ${may(4, req)}`, [name, note, idParam(req.params.id), req.user.id]);
+    // The InstaPay link is left as it is when not sent
+    const payLink = req.body?.payLink === undefined ? undefined : url(req.body.payLink, 500, 'bad_pay_link') || null;
+    const r = await db.query(`UPDATE lists l SET name = $1, note = $2, pay_link = CASE WHEN $5::boolean THEN $6::text ELSE l.pay_link END WHERE l.id = $3 AND ${may(4, req)}`,
+      [name, note, idParam(req.params.id), req.user.id, payLink !== undefined, payLink ?? null]);
     if (!r.count) throw new HttpError(404, 'not_found');
     res.json({ ok: true });
   });
@@ -339,10 +346,11 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
     const listId = idParam(req.params.id);
     if (!(await one(`SELECT 1 AS ok FROM lists l WHERE l.id = $1 AND ${may(2, req)}`, [listId, req.user.id]))) throw new HttpError(404, 'not_found');
     const f = itemFields(req.body || {}, { partial: false });
+    if (f.we_buy && f.price_egp === null) throw bad('price_needed');
     const photo = req.body?.photo ? await savePhoto(req.body.photo) : null;
     try {
-      const r = await one('INSERT INTO items (list_id, name, price_egp, quantity, shop_url, photo, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
-        [listId, f.name, f.price_egp, f.quantity, f.shop_url, photo, Date.now()]);
+      const r = await one('INSERT INTO items (list_id, name, price_egp, quantity, shop_url, photo, we_buy, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id',
+        [listId, f.name, f.price_egp, f.quantity, f.shop_url, photo, f.we_buy, Date.now()]);
       res.status(201).json({ id: r.id });
     } catch (e) { await dropPhoto(photo); throw e; }
   });
@@ -355,9 +363,10 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
     let oldPhoto;
     try {
       await db.tx(async q => {
-        const it = (await q(`SELECT i.photo FROM items i JOIN lists l ON l.id = i.list_id WHERE i.id = $1 AND ${may(2, req)} FOR UPDATE OF i`, [id, req.user.id])).rows[0];
+        const it = (await q(`SELECT i.photo, i.price_egp, i.we_buy FROM items i JOIN lists l ON l.id = i.list_id WHERE i.id = $1 AND ${may(2, req)} FOR UPDATE OF i`, [id, req.user.id])).rows[0];
         if (!it) throw new HttpError(404, 'not_found');
         const reserved = (await q('SELECT COALESCE(SUM(count), 0)::int AS n FROM reservations WHERE item_id = $1', [id])).rows[0].n;
+        if ((f.we_buy ?? it.we_buy) && (f.price_egp !== undefined ? f.price_egp : it.price_egp) === null) throw bad('price_needed');
         if (f.quantity !== undefined && f.quantity < reserved) throw new HttpError(409, 'qty_below_reserved', { reserved });
         if (newPhoto !== undefined || b.photo === null) { f.photo = newPhoto ?? null; oldPhoto = it.photo; }
         const cols = Object.keys(f);
@@ -437,18 +446,19 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
 
   app.get('/api/l/:slug', async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    const l = slugOk(req.params.slug) && (await one('SELECT l.id, l.name, l.note, l.theme FROM lists l WHERE l.slug = $1', [req.params.slug]));
+    const l = slugOk(req.params.slug) && (await one('SELECT l.id, l.name, l.note, l.theme, l.pay_link FROM lists l WHERE l.slug = $1', [req.params.slug]));
     if (!l) throw new HttpError(404, 'not_found');
     const items = await rows(`
-      SELECT i.id, i.name, i.price_egp, i.quantity, i.shop_url, i.photo,
+      SELECT i.id, i.name, i.price_egp, i.quantity, i.shop_url, i.photo, i.we_buy,
              (i.quantity - COALESCE((SELECT SUM(count) FROM reservations r WHERE r.item_id = i.id), 0))::int AS pieces_left
       FROM items i WHERE i.list_id = $1 ORDER BY i.id DESC`, [l.id]);
     res.json({
-      name: l.name, note: l.note, theme: l.theme || 'pink',
+      name: l.name, note: l.note, theme: l.theme || 'pink', payLink: l.pay_link || '',
       total: items.length,
+      // A "We'll buy it" gift's shop link is only for the owner: guests never get it
       items: items.filter(i => i.pieces_left > 0).map(i => ({
-        id: i.id, name: i.name, price: i.price_egp, link: i.shop_url || '', photo: photos.url(i.photo),
-        left: i.pieces_left, each: i.quantity > 1,
+        id: i.id, name: i.name, price: i.price_egp, link: i.we_buy ? '' : i.shop_url || '', photo: photos.url(i.photo),
+        left: i.pieces_left, each: i.quantity > 1, weBuy: i.we_buy,
       })),
     });
   });
@@ -488,12 +498,14 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
     lookupLimit.hit(req.ip);
     const tail = mobileRaw.replace(/\D/g, '').slice(-10);
     const found = await rows(`
-      SELECT i.id, i.name, i.price_egp, i.shop_url, i.photo, SUM(r.count)::int AS count
+      SELECT i.id, i.name, i.price_egp, i.shop_url, i.photo, i.we_buy, SUM(r.count)::int AS count
       FROM reservations r JOIN items i ON i.id = r.item_id JOIN lists l ON l.id = i.list_id
       WHERE l.slug = $1 AND RIGHT(regexp_replace(r.guest_mobile, '[^0-9]', '', 'g'), 10) = $2
       GROUP BY i.id ORDER BY MIN(r.created_at)`, [req.params.slug, tail]);
+    const l = found.some(i => i.we_buy) ? await one('SELECT pay_link FROM lists WHERE slug = $1', [req.params.slug]) : null;
     res.json({
-      items: found.map(i => ({ id: i.id, name: i.name, price: i.price_egp, link: i.shop_url || '', photo: photos.url(i.photo), count: i.count })),
+      payLink: l?.pay_link || '',
+      items: found.map(i => ({ id: i.id, name: i.name, price: i.price_egp, link: i.we_buy ? '' : i.shop_url || '', photo: photos.url(i.photo), count: i.count, weBuy: i.we_buy })),
     });
   });
 

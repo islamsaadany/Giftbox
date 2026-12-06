@@ -40,6 +40,9 @@ const SCHEMA = `
     created_at BIGINT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS items_list ON items(list_id);
+  -- "We'll buy it": guests transfer the price with the list's InstaPay link and the owner buys the gift
+  ALTER TABLE items ADD COLUMN IF NOT EXISTS we_buy BOOLEAN NOT NULL DEFAULT false;
+  ALTER TABLE lists ADD COLUMN IF NOT EXISTS pay_link TEXT;
   CREATE TABLE IF NOT EXISTS reservations (
     id           SERIAL PRIMARY KEY,
     item_id      INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,

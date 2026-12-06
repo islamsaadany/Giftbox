@@ -5,7 +5,9 @@
   let list = null, sort = 'az'; // 'az' | 'za' | 'low' | 'high'
 
   const priceLine = it => it.price === null ? '' : it.each ? `${money(it.price)} <span class="each">each</span>` : money(it.price);
-  const pic = it => `<div class="pic">${it.photo ? `<img src="${esc(it.photo)}" alt="" loading="lazy">` : gift}${it.left > 1 ? `<span class="qty">${it.left} still needed</span>` : ''}</div>`;
+  const pic = it => `<div class="pic">${it.photo ? `<img src="${esc(it.photo)}" alt="" loading="lazy">` : gift}${it.weBuy ? '<span class="webuy">We\'ll buy it</span>' : ''}${it.left > 1 ? `<span class="qty">${it.left} still needed</span>` : ''}</div>`;
+  // "We'll buy it" gifts: the guest transfers the price with the list's InstaPay link
+  const payBtn = (link, amount) => link ? `<a class="btn primary" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Pay ${money(amount)} via InstaPay</a>` : '';
 
   /* The header is one pink box fixed at the top. It starts tall (icon, "Wishbox", list name, message) and is
      squeezed by exactly as much as the page has been scrolled, until it is the slim bar (icon, name, gifts left).
@@ -104,7 +106,7 @@
     grid.innerHTML = sorted().map(it => `<article class="card">${pic(it)}<div class="card-body">
       <h3>${esc(it.name)}</h3>
       <div class="price">${priceLine(it)}</div>
-      <div class="row"><button class="btn primary" data-pick="${it.id}">Reserve</button>${shopBtn(it)}</div>
+      <div class="row"><button class="btn primary" data-pick="${it.id}">${it.weBuy ? 'Pay' : 'Reserve'}</button>${shopBtn(it)}</div>
     </div></article>`).join('');
     grid.querySelectorAll('[data-pick]').forEach(b => (b.onclick = () => pickForm(list.items.find(i => String(i.id) === b.dataset.pick))));
   }
@@ -149,18 +151,20 @@
   }
 
   function pickForm(it) {
-    const lf = it.left, u = it.price; let c = 1;
+    const lf = it.left, u = it.price, buy = it.weBuy, payLink = list.payLink || ''; let c = 1;
     const sumHtml = () => u === null ? '' : `<span>${c} × ${money(u)}</span><b>${money(u * c)}</b>`;
-    open(`<div class="eyebrow">Reserve this gift</div><h2>${esc(it.name)}</h2>
-    ${lf > 1 ? `<div class="step-row"><div><div class="lbl">How many will you get?</div><div class="hint">${lf} still needed</div></div><div class="stepper"><button type="button" id="dec" aria-label="One less" disabled>−</button><output id="cnt" aria-live="polite">1</output><button type="button" id="inc" aria-label="One more">+</button></div></div><div class="sum" id="sum">${sumHtml()}</div>` : ''}
+    const lineHtml = () => `We'll buy this one for you. Just transfer <b>${money(u * c)}</b>.`;
+    open(`<div class="eyebrow">${buy ? 'Pay for this gift' : 'Reserve this gift'}</div><h2>${esc(it.name)}</h2>
+    ${buy ? `<p class="webuy-line" id="wbl">${lineHtml()}</p>` : ''}
+    ${lf > 1 ? `<div class="step-row"><div><div class="lbl">How many ${buy ? 'will you pay for' : 'will you get'}?</div><div class="hint">${lf} still needed</div></div><div class="stepper"><button type="button" id="dec" aria-label="One less" disabled>−</button><output id="cnt" aria-live="polite">1</output><button type="button" id="inc" aria-label="One more">+</button></div></div>${buy ? '' : `<div class="sum" id="sum">${sumHtml()}</div>`}` : ''}
     <form id="pf" novalidate>
       <div class="field"><label for="pn">Your name</label><input id="pn" autocomplete="name" maxlength="60"></div>
       <div class="field"><label for="pm">Mobile number</label><input id="pm" type="tel" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx" maxlength="18"></div>
       <div class="err" id="pe" role="alert"></div>
-      <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary" id="pgo">Reserve it</button></div>
+      <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn primary" id="pgo">${buy ? 'Next' : 'Reserve it'}</button></div>
     </form>`, () => {
       const inc = $('inc'), dec = $('dec');
-      const upd = () => { $('cnt').textContent = c; dec.disabled = c <= 1; inc.disabled = c >= lf; const s = $('sum'); if (s) s.innerHTML = sumHtml(); };
+      const upd = () => { $('cnt').textContent = c; dec.disabled = c <= 1; inc.disabled = c >= lf; const s = $('sum'); if (s) s.innerHTML = sumHtml(); const w = $('wbl'); if (w) w.innerHTML = lineHtml(); };
       if (inc) { inc.onclick = () => { if (c < lf) { c++; upd(); } }; dec.onclick = () => { if (c > 1) { c--; upd(); } }; }
       $('pf').onsubmit = e => {
         e.preventDefault();
@@ -182,6 +186,7 @@
           try { localStorage.setItem(mobileKey, m); } catch (_) {}
           close();
           await load();
+          if (buy) return open(`<div class="done">${gift}<h2>Thank you, ${esc(n.split(' ')[0])}!</h2><p>Transfer ${payLink ? 'the amount' : money(u * c)} to complete your gift.</p>${payBtn(payLink, u * c)}<p class="hint">Need it again later? Open this list and tap “Find it with your number”.</p><button class="btn ghost" data-close>Done</button></div>`);
           open(`<div class="done">${gift}<h2>Thank you, ${esc(n.split(' ')[0])}!</h2><p>${c > 1 ? `${c} pieces of “${esc(it.name)}” are reserved for you.` : `“${esc(it.name)}” is reserved for you.`}</p>${it.link ? `<a class="btn" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">Open the shop link</a>` : ''}<p class="hint">Need the link again later? Open this list and tap “Find it with your number”.</p><button class="btn primary" data-close>Done</button></div>`);
         });
       };
@@ -213,8 +218,9 @@
           if (!r.items.length) { out.innerHTML = `<p class="mine-none">No reservations on this list for this number. Check the number you used.</p>`; return; }
           try { localStorage.setItem(mobileKey, m); } catch (_) {}
           out.innerHTML = r.items.map(it => `<div class="mine-item"><div class="thumb">${it.photo ? `<img src="${esc(it.photo)}" alt="">` : gift}</div>
-            <div class="mi-t"><b>${esc(it.name)}</b><span>${it.count > 1 ? `${it.count} pieces` : 'Reserved'}${it.price !== null ? ` · ${money(it.price)}${it.count > 1 ? ' each' : ''}` : ''}</span></div>
-            ${it.link ? `<a class="btn primary" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">Open shop link</a>` : '<span class="mi-nolink">No shop link</span>'}</div>`).join('');
+            <div class="mi-t"><b>${esc(it.name)}</b><span>${it.count > 1 ? `${it.count} pieces` : it.weBuy ? 'We\'ll buy it' : 'Reserved'}${it.price !== null ? ` · ${money(it.price)}${it.count > 1 ? ' each' : ''}` : ''}</span></div>
+            ${it.weBuy ? payBtn(r.payLink, it.price * it.count) || `<span class="mi-nolink">Transfer ${money(it.price * it.count)}</span>`
+              : it.link ? `<a class="btn primary" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">Open shop link</a>` : '<span class="mi-nolink">No shop link</span>'}</div>`).join('');
         });
       };
     });
