@@ -1,5 +1,5 @@
 (function () {
-  const { shopBtn, gift, logo, esc, money, $, api, problem, open, close, busy } = WB;
+  const { shrink, shopBtn, gift, logo, esc, money, $, api, problem, open, close, busy } = WB;
   const slug = location.pathname.split('/')[2] || '';
   const app = $('app'), hdr = $('hdr');
   let list = null, sort = 'az'; // 'az' | 'za' | 'low' | 'high'
@@ -7,6 +7,27 @@
   const priceLine = it => it.price === null ? '' : it.each ? `${money(it.price)} <span class="each">each</span>` : money(it.price);
   const pic = it => `<div class="pic">${it.photo ? `<img src="${esc(it.photo)}" alt="" loading="lazy">` : gift}${it.weBuy ? '<span class="webuy">We\'ll buy it</span>' : ''}${it.left > 1 ? `<span class="qty">${it.left} still needed</span>` : ''}</div>`;
   // "We'll buy it" gifts: the guest transfers the price with the list's InstaPay link
+  /* After paying, the guest uploads a screenshot of the transfer. The button holds a file picker;
+     the picture is resized (keeping the text readable) and attached to their reservation. */
+  const proofBtn = id => `<div class="proof" data-proof="${id}"><label class="btn">Upload payment screenshot<input type="file" accept="image/*" hidden></label><span class="hint" role="status"></span></div>`;
+  function bindProof(root, mobile) {
+    root.querySelectorAll('[data-proof]').forEach(box => {
+      const input = box.querySelector('input'), st = box.querySelector('.hint'), lbl = box.querySelector('label');
+      input.onchange = async () => {
+        const f = input.files[0]; input.value = '';
+        if (!f || lbl.classList.contains('busy')) return;
+        lbl.classList.add('busy'); st.textContent = 'Sending…';
+        try {
+          const photo = await shrink(f, 1400, .8);
+          await api('POST', `/api/l/${encodeURIComponent(slug)}/items/${box.dataset.proof}/proof`, { mobile, photo });
+          box.innerHTML = '<span class="proof-ok">✓ Screenshot sent. Thank you!</span>';
+        } catch (x) {
+          st.textContent = x.code === 'not_found' ? 'A screenshot was already sent for this gift.'
+            : x.code === 'photo_too_big' || x.code === 'bad_photo' || !x.code ? 'That picture couldn’t be sent. Try another one.' : problem(x);
+        } finally { lbl.classList.remove('busy'); }
+      };
+    });
+  }
   const payBtn = (link, amount) => link ? `<a class="btn primary" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Pay ${money(amount)} via InstaPay</a>` : '';
 
   /* The header is one pink box fixed at the top. It starts tall (icon, "Wishbox", list name, message) and is
@@ -186,7 +207,7 @@
           try { localStorage.setItem(mobileKey, m); } catch (_) {}
           close();
           await load();
-          if (buy) return open(`<div class="done">${gift}<h2>Thank you, ${esc(n.split(' ')[0])}!</h2><p>Transfer ${payLink ? 'the amount' : money(u * c)} to complete your gift.</p>${payBtn(payLink, u * c)}<p class="hint">Need it again later? Open this list and tap “Find it with your number”.</p><button class="btn ghost" data-close>Done</button></div>`);
+          if (buy) return open(`<div class="done">${gift}<h2>Thank you, ${esc(n.split(' ')[0])}!</h2><p>Transfer ${payLink ? 'the amount' : money(u * c)}, then upload a screenshot of the transfer.</p>${payBtn(payLink, u * c)}${proofBtn(it.id)}<p class="hint">Need it again later? Open this list and tap “Find it with your number”.</p><button class="btn ghost" data-close>Done</button></div>`, sh => bindProof(sh, m));
           open(`<div class="done">${gift}<h2>Thank you, ${esc(n.split(' ')[0])}!</h2><p>${c > 1 ? `${c} pieces of “${esc(it.name)}” are reserved for you.` : `“${esc(it.name)}” is reserved for you.`}</p>${it.link ? `<a class="btn" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">Open the shop link</a>` : ''}<p class="hint">Need the link again later? Open this list and tap “Find it with your number”.</p><button class="btn primary" data-close>Done</button></div>`);
         });
       };
@@ -219,8 +240,9 @@
           try { localStorage.setItem(mobileKey, m); } catch (_) {}
           out.innerHTML = r.items.map(it => `<div class="mine-item"><div class="thumb">${it.photo ? `<img src="${esc(it.photo)}" alt="">` : gift}</div>
             <div class="mi-t"><b>${esc(it.name)}</b><span>${it.count > 1 ? `${it.count} pieces` : it.weBuy ? 'We\'ll buy it' : 'Reserved'}${it.price !== null ? ` · ${money(it.price)}${it.count > 1 ? ' each' : ''}` : ''}</span></div>
-            ${it.weBuy ? payBtn(r.payLink, it.price * it.count) || `<span class="mi-nolink">Transfer ${money(it.price * it.count)}</span>`
+            ${it.weBuy ? (it.proofSent ? '<span class="proof-ok">✓ Screenshot sent</span>' : `${payBtn(r.payLink, it.price * it.count) || `<span class="mi-nolink">Transfer ${money(it.price * it.count)}</span>`}${proofBtn(it.id)}`)
               : it.link ? `<a class="btn primary" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">Open shop link</a>` : '<span class="mi-nolink">No shop link</span>'}</div>`).join('');
+          bindProof(out, m);
         });
       };
     });

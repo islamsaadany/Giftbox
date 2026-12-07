@@ -52,6 +52,8 @@ const SCHEMA = `
     created_at   BIGINT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS reservations_item ON reservations(item_id);
+  -- The screenshot a guest uploads after paying for a "We'll buy it" gift (a photo reference, like items.photo)
+  ALTER TABLE reservations ADD COLUMN IF NOT EXISTS proof TEXT;
   CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     expires_at BIGINT NOT NULL

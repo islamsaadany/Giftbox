@@ -82,5 +82,23 @@ window.WB = (function () {
     try { await fn(); } finally { btn.disabled = false; }
   }
 
-  return { shopBtn, THEMES, setTheme, gift, logo, esc, money, $, api, problem, toast, open, close, confirmBox, busy };
+  /* Resize a picture to a JPEG of at most m pixels on its longest side before upload */
+  function shrink(file, m = 640, q = .78) {
+    return new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const im = new Image();
+        im.onload = () => {
+          const s = Math.min(1, m / Math.max(im.width, im.height));
+          const c = document.createElement('canvas'); c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
+          const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+          res(c.toDataURL('image/jpeg', q));
+        };
+        im.onerror = rej; im.src = fr.result;
+      };
+      fr.onerror = rej; fr.readAsDataURL(file);
+    });
+  }
+
+  return { shrink, shopBtn, THEMES, setTheme, gift, logo, esc, money, $, api, problem, toast, open, close, confirmBox, busy };
 })();

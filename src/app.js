@@ -10,6 +10,7 @@ const COOKIE = 'wb_admin';
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const SLUG_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789'; // no look-alikes (0/o, 1/l/i)
 const MAX_PHOTO_BYTES = 700 * 1024;
+const MAX_PROOF_BYTES = 1000 * 1024; // payment screenshots are kept larger so the text stays readable
 const LOGIN_MAX = 10, LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{1,29}$/u; // 2 to 30 characters
 const PASSWORD_MIN = 8, PASSWORD_MAX = 200;
@@ -108,14 +109,15 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
   };
   const idParam = v => { if (!/^\d{1,9}$/.test(v)) throw new HttpError(404, 'not_found'); return Number(v); };
 
-  async function savePhoto(dataUrl) {
+  async function savePhoto(dataUrl, max = MAX_PHOTO_BYTES) {
     const m = typeof dataUrl === 'string' && /^data:image\/jpeg;base64,([A-Za-z0-9+/]+=*)$/.exec(dataUrl);
     if (!m) throw bad('bad_photo');
     const buf = Buffer.from(m[1], 'base64');
-    if (buf.length > MAX_PHOTO_BYTES) throw bad('photo_too_big');
+    if (buf.length > max) throw bad('photo_too_big');
     if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) throw bad('bad_photo');
     try { return await photos.save(buf); }
     catch (e) {
+      if (max === MAX_PROOF_BYTES) { console.error('proof upload failed', e); throw new HttpError(502, 'photo_store_failed'); }
       // Only admins reach this, so it's safe (and useful) to say what the photo storage answered
       console.error('photo upload failed', e);
       throw new HttpError(502, 'photo_store_failed', { detail: String(e.message || e).slice(0, 300) });
@@ -262,14 +264,14 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
     const [lists, items, resv, collabs] = await Promise.all([
       rows(`SELECT l.id, l.slug, l.name, l.note, l.theme, l.pay_link, l.user_id, o.name AS owner FROM lists l LEFT JOIN users o ON o.id = l.user_id WHERE ${can(1)} ORDER BY l.created_at, l.id`, [userId]),
       rows(`SELECT i.id, i.list_id, i.name, i.price_egp, i.quantity, i.shop_url, i.photo, i.we_buy FROM items i JOIN lists l ON l.id = i.list_id WHERE ${can(1)} ORDER BY i.id DESC`, [userId]),
-      rows(`SELECT r.id, r.item_id, r.guest_name, r.guest_mobile, r.count, r.created_at FROM reservations r
+      rows(`SELECT r.id, r.item_id, r.guest_name, r.guest_mobile, r.count, r.created_at, r.proof FROM reservations r
             JOIN items i ON i.id = r.item_id JOIN lists l ON l.id = i.list_id WHERE ${can(1)} ORDER BY r.created_at, r.id`, [userId]),
       rows(`SELECT c.list_id, u.id, u.name FROM list_collaborators c JOIN users u ON u.id = c.user_id JOIN lists l ON l.id = c.list_id WHERE ${can(1)} ORDER BY u.name_key`, [userId]),
     ]);
     const byItem = new Map();
     for (const r of resv) {
       if (!byItem.has(r.item_id)) byItem.set(r.item_id, []);
-      byItem.get(r.item_id).push({ id: r.id, name: r.guest_name, mobile: r.guest_mobile, count: r.count, at: Number(r.created_at) });
+      byItem.get(r.item_id).push({ id: r.id, name: r.guest_name, mobile: r.guest_mobile, count: r.count, at: Number(r.created_at), proof: photos.url(r.proof) });
     }
     return lists.map(l => ({
       id: l.id, slug: l.slug, name: l.name, note: l.note, theme: l.theme || 'pink', payLink: l.pay_link || '', owner: l.owner || '', mine: l.user_id === userId,
@@ -314,7 +316,8 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
   admin.delete('/lists/:id', async (req, res) => {
     const id = idParam(req.params.id);
     if (!(await one(`SELECT 1 AS ok FROM lists l WHERE l.id = $1 AND ${owns(2, req)}`, [id, req.user.id]))) throw new HttpError(404, 'not_found');
-    const pics = await rows('SELECT photo FROM items WHERE list_id = $1 AND photo IS NOT NULL', [id]);
+    const pics = await rows(`SELECT photo FROM items WHERE list_id = $1 AND photo IS NOT NULL
+      UNION ALL SELECT r.proof FROM reservations r JOIN items i ON i.id = r.item_id WHERE i.list_id = $1 AND r.proof IS NOT NULL`, [id]);
     const r = await db.query(`DELETE FROM lists l WHERE l.id = $1 AND ${owns(2, req)}`, [id, req.user.id]);
     if (!r.count) throw new HttpError(404, 'not_found');
     await Promise.all(pics.map(p => dropPhoto(p.photo)));
@@ -378,15 +381,18 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
   });
 
   admin.delete('/items/:id', async (req, res) => {
-    const it = await one(`DELETE FROM items i USING lists l WHERE i.id = $1 AND l.id = i.list_id AND ${may(2, req)} RETURNING i.photo`, [idParam(req.params.id), req.user.id]);
+    const id = idParam(req.params.id);
+    const proofs = await rows('SELECT proof FROM reservations WHERE item_id = $1 AND proof IS NOT NULL', [id]);
+    const it = await one(`DELETE FROM items i USING lists l WHERE i.id = $1 AND l.id = i.list_id AND ${may(2, req)} RETURNING i.photo`, [id, req.user.id]);
     if (!it) throw new HttpError(404, 'not_found');
-    await dropPhoto(it.photo);
+    await Promise.all([it.photo, ...proofs.map(p => p.proof)].map(dropPhoto));
     res.json({ ok: true });
   });
 
   admin.delete('/reservations/:id', async (req, res) => {
-    const r = await db.query(`DELETE FROM reservations r USING items i, lists l WHERE r.id = $1 AND i.id = r.item_id AND l.id = i.list_id AND ${may(2, req)}`, [idParam(req.params.id), req.user.id]);
-    if (!r.count) throw new HttpError(404, 'not_found');
+    const r = await one(`DELETE FROM reservations r USING items i, lists l WHERE r.id = $1 AND i.id = r.item_id AND l.id = i.list_id AND ${may(2, req)} RETURNING r.proof`, [idParam(req.params.id), req.user.id]);
+    if (!r) throw new HttpError(404, 'not_found');
+    await dropPhoto(r.proof);
     res.json({ ok: true });
   });
 
@@ -432,7 +438,8 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
     const u = await one('SELECT name FROM users WHERE id = $1', [id]);
     if (!u) throw new HttpError(404, 'not_found');
     if (adminKeys.has(u.name.toLowerCase())) throw new HttpError(409, 'is_admin');
-    const pics = await rows('SELECT i.photo FROM items i JOIN lists l ON l.id = i.list_id WHERE l.user_id = $1 AND i.photo IS NOT NULL', [id]);
+    const pics = await rows(`SELECT i.photo FROM items i JOIN lists l ON l.id = i.list_id WHERE l.user_id = $1 AND i.photo IS NOT NULL
+      UNION ALL SELECT r.proof FROM reservations r JOIN items i ON i.id = r.item_id JOIN lists l ON l.id = i.list_id WHERE l.user_id = $1 AND r.proof IS NOT NULL`, [id]);
     await db.query('DELETE FROM users WHERE id = $1', [id]);
     await Promise.all(pics.map(p => dropPhoto(p.photo)));
     res.json({ ok: true });
@@ -498,15 +505,35 @@ function createApp({ db, photos, admins, trustProxy = 1, publicUrl = '', linkInf
     lookupLimit.hit(req.ip);
     const tail = mobileRaw.replace(/\D/g, '').slice(-10);
     const found = await rows(`
-      SELECT i.id, i.name, i.price_egp, i.shop_url, i.photo, i.we_buy, SUM(r.count)::int AS count
+      SELECT i.id, i.name, i.price_egp, i.shop_url, i.photo, i.we_buy, SUM(r.count)::int AS count, BOOL_AND(r.proof IS NOT NULL) AS paid
       FROM reservations r JOIN items i ON i.id = r.item_id JOIN lists l ON l.id = i.list_id
       WHERE l.slug = $1 AND RIGHT(regexp_replace(r.guest_mobile, '[^0-9]', '', 'g'), 10) = $2
       GROUP BY i.id ORDER BY MIN(r.created_at)`, [req.params.slug, tail]);
     const l = found.some(i => i.we_buy) ? await one('SELECT pay_link FROM lists WHERE slug = $1', [req.params.slug]) : null;
     res.json({
       payLink: l?.pay_link || '',
-      items: found.map(i => ({ id: i.id, name: i.name, price: i.price_egp, link: i.we_buy ? '' : i.shop_url || '', photo: photos.url(i.photo), count: i.count, weBuy: i.we_buy })),
+      items: found.map(i => ({ id: i.id, name: i.name, price: i.price_egp, link: i.we_buy ? '' : i.shop_url || '', photo: photos.url(i.photo), count: i.count, weBuy: i.we_buy, proofSent: i.we_buy && i.paid })),
     });
+  });
+
+  /* After paying for a "We'll buy it" gift, the guest uploads a screenshot of the transfer. It goes on their reservations
+     of that gift (found by mobile number, like "Find it with your number") that don't have one yet, so it can't be replaced
+     by someone else. Only the list's owner and collaborators see it. */
+  app.post('/api/l/:slug/items/:id/proof', async (req, res) => {
+    if (reserveLimit.over(req.ip)) throw new HttpError(429, 'too_many_attempts');
+    if (!slugOk(req.params.slug)) throw new HttpError(404, 'not_found');
+    const id = idParam(req.params.id);
+    const mobileRaw = typeof req.body?.mobile === 'string' ? req.body.mobile.trim() : '';
+    if (!/^\+?[0-9 ]{8,17}$/.test(mobileRaw)) throw bad('bad_mobile');
+    const tail = mobileRaw.replace(/\D/g, '').slice(-10);
+    const match = `FROM reservations r JOIN items i ON i.id = r.item_id JOIN lists l ON l.id = i.list_id
+      WHERE r.item_id = $1 AND l.slug = $2 AND i.we_buy AND r.proof IS NULL AND RIGHT(regexp_replace(r.guest_mobile, '[^0-9]', '', 'g'), 10) = $3`;
+    if (!(await one(`SELECT 1 AS ok ${match}`, [id, req.params.slug, tail]))) throw new HttpError(404, 'not_found');
+    reserveLimit.hit(req.ip);
+    const proof = await savePhoto(req.body?.photo, MAX_PROOF_BYTES);
+    const r = await db.query(`UPDATE reservations SET proof = $4 WHERE id IN (SELECT r.id ${match})`, [id, req.params.slug, tail, proof]);
+    if (!r.count) { await dropPhoto(proof); throw new HttpError(404, 'not_found'); }
+    res.status(201).json({ ok: true });
   });
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'not_found' }));
