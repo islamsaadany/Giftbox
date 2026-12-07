@@ -304,3 +304,12 @@ body.previewing .toast{bottom:calc(76px + env(safe-area-inset-bottom,0px))}
 .switchrow input:checked{background:var(--accent)}
 .switchrow input:checked::after{transform:translateX(18px)}
 .sheet form > .hint{font-size:12px;color:var(--accent-deep)}
+/* payment screenshot: the guest's upload button, and the owner's link to it */
+.proof{display:grid;gap:4px;justify-items:stretch;width:100%}
+.proof label{text-align:center;cursor:pointer}
+.proof label.busy{opacity:.5;pointer-events:none}
+.proof .hint:empty{display:none}
+.proof-ok{color:var(--ok);font-weight:600;font-size:14px;text-align:center}
+.mine-item .proof,.mine-item .proof-ok{grid-column:1/-1}
+.who .proof-link{color:var(--accent-deep);font-weight:600;font-size:11px;text-decoration:underline}
+.who .proof-none{color:var(--taken)!important;font-size:11px}

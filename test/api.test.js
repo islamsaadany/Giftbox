@@ -120,6 +120,23 @@ test("\"We'll buy it\" gifts: guests get the InstaPay link and never the shop li
   assert.equal(mine.payLink, PAY);
   assert.deepEqual(mine.items.map(i => [i.name, i.weBuy, i.link]), [['Plates', true, '']]);
 
+  // The payment screenshot: only for this guest's reservation of a "We'll buy it" gift, and only once
+  const proof = (item, mobile, photo = JPEG) => call('POST', `/api/l/${s}/items/${item}/proof`, { mobile, photo }, { auth: false });
+  assert.equal((await proof(plates, '01099999999')).status, 404);
+  assert.equal((await proof(plates, '01012345678', 'data:image/png;base64,AAAA')).status, 400);
+  assert.equal((await call('POST', `/api/l/${s}/items/${lamp}/reserve`, { name: 'Mona', mobile: '01012345678' }, { auth: false })).status, 201);
+  assert.equal((await proof(lamp, '01012345678')).status, 404); // not a "We'll buy it" gift
+  assert.equal(mine.items[0].proofSent, false);
+  assert.equal((await proof(plates, '+20 101 234 5678')).status, 201);
+  assert.equal((await proof(plates, '01012345678')).status, 404); // already sent
+  assert.equal((await call('POST', `/api/l/${s}/mine`, { mobile: '01012345678' }, { auth: false })).body.items.find(i => i.name === 'Plates').proofSent, true);
+  const shot = (await home()).items.find(i => i.id === plates).reservations[0].proof;
+  assert.equal((await fetch(base + shot)).status, 200);
+  assert.ok(!JSON.stringify((await call('GET', '/api/l/' + s, null, { auth: false })).body).includes(shot));
+  // Releasing the reservation removes the screenshot
+  await call('DELETE', '/api/admin/reservations/' + (await home()).items.find(i => i.id === plates).reservations[0].id);
+  assert.equal((await fetch(base + shot)).status, 404);
+
   // Editing the list without sending the link keeps it; an empty one removes it
   assert.equal((await call('PATCH', '/api/admin/lists/' + id, { name: 'Home 2' })).status, 200);
   assert.equal((await home()).payLink, PAY);

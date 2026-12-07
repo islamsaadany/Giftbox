@@ -1,5 +1,5 @@
 (function () {
-  const { shopBtn, THEMES, setTheme, gift, logo, esc, money, $, api, problem, toast, open, close, confirmBox, busy } = WB;
+  const { shrink, shopBtn, THEMES, setTheme, gift, logo, esc, money, $, api, problem, toast, open, close, confirmBox, busy } = WB;
   const app = $('app');
   let lists = [], listId = null, filter = 'all';
   try { listId = Number(sessionStorage.getItem('wb.list')) || null; } catch (_) {}
@@ -201,7 +201,7 @@
         <div class="meta">${statusPill(it)}</div>
         <h3>${esc(it.name)}</h3>
         <div class="price">${priceLine(it)}</div>
-        ${it.reservations.length ? `<div class="who-list">${it.reservations.map(r => `<div class="who"><div><strong>${esc(r.name)}${it.qty > 1 ? ` · ×${r.count}` : ''}</strong><span class="num">${esc(r.mobile)}</span><span>${new Date(r.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span></div><button class="rel" data-release="${it.id}|${r.id}">Release</button></div>`).join('')}</div>` : ''}
+        ${it.reservations.length ? `<div class="who-list">${it.reservations.map(r => `<div class="who"><div><strong>${esc(r.name)}${it.qty > 1 ? ` · ×${r.count}` : ''}</strong><span class="num">${esc(r.mobile)}</span><span>${new Date(r.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>${it.weBuy ? (r.proof ? `<a class="proof-link" href="${esc(r.proof)}" target="_blank" rel="noopener noreferrer">View payment screenshot</a>` : '<span class="proof-none">No payment screenshot yet</span>') : ''}</div><button class="rel" data-release="${it.id}|${r.id}">Release</button></div>`).join('')}</div>` : ''}
         <div class="row"><button class="btn primary" data-edit="${it.id}">Edit</button>${shopBtn(it)}</div>
       </div></article>`).join('')}</div>`;
     }
@@ -371,24 +371,6 @@
         try { await call('DELETE', `/api/admin/lists/${l.id}/collaborators/${b.dataset.remove}`); await again('Removed'); }
         catch (x) { if (x.status !== 401 && $('ce')) $('ce').textContent = problem(x); }
       })));
-    });
-  }
-
-  /* Resize to at most 640px JPEG before upload */
-  function shrink(file) {
-    return new Promise((res, rej) => {
-      const fr = new FileReader();
-      fr.onload = () => {
-        const im = new Image();
-        im.onload = () => {
-          const m = 640, s = Math.min(1, m / Math.max(im.width, im.height));
-          const c = document.createElement('canvas'); c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
-          const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
-          res(c.toDataURL('image/jpeg', .78));
-        };
-        im.onerror = rej; im.src = fr.result;
-      };
-      fr.onerror = rej; fr.readAsDataURL(file);
     });
   }
 
