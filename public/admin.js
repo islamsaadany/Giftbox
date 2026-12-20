@@ -165,6 +165,16 @@
   }
   const pic = it => `<div class="pic">${it.photo ? `<img src="${esc(it.photo)}" alt="" loading="lazy">` : gift}${it.weBuy ? '<span class="webuy">We\'ll buy it</span>' : ''}${it.qty > 1 ? `<span class="qty">${it.qty} total</span>` : ''}</div>`;
 
+  /* A "We'll buy it" gift on a list with no InstaPay link: guests get no Pay button, so say so where it can be fixed */
+  const warnIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>';
+  function payWarn(l) {
+    if (l.payLink) return '';
+    const unpaid = l.items.filter(i => i.weBuy);
+    if (!unpaid.length) return '';
+    const what = unpaid.length === 1 ? `“${esc(unpaid[0].name)}” is` : `${unpaid.length} gifts are`;
+    return `<div class="pay-warn" role="status">${warnIcon}<div><b>Guests can’t pay yet</b>${what} marked We’ll buy it, but this list has no InstaPay link.<br><button class="btn primary" id="add-pay">Add InstaPay link</button></div></div>`;
+  }
+
   function render() {
     const l = cur();
     setTheme(l ? l.theme : 'pink'); // the page takes the colour of the list being shown
@@ -189,7 +199,7 @@
         <div class="lp-filters" role="group" aria-label="Filter">${[['all', 'All'], ['available', 'Available'], ['taken', 'Reserved']].map(([f, t]) => `<button class="lp-chip" data-filter="${f}" aria-pressed="${filter === f}">${t} <b>${counts[f]}</b></button>`).join('')}</div>
         <div class="lp-links"><button class="lp-link lp-copy" id="copy-link">${linkIcon}Copy guest link</button><a class="lp-link lp-preview" href="/l/${esc(l.slug)}#preview"${previewTab()}>${eyeIcon}Preview</a></div>
         <div class="lp-slim" aria-hidden="true"><b>${esc(l.name)}</b>${caret}</div>
-      </section></div><div id="lp-gap"></div>
+      </section></div><div id="lp-gap"></div>${payWarn(l)}
       <nav class="bbar" aria-label="List actions">
         <button class="bb-side" id="bb-copy">${linkIcon.replace(/"15"/g, '"20"')}<span>Copy link</span></button>
         <button class="btn primary bb-add" id="bb-add">+ Add item</button>
@@ -219,6 +229,7 @@
     on('switch', listSwitcher);
     const sw = $('switch'); if (sw) sw.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); listSwitcher(); } };
     on('more', listMenu);
+    on('add-pay', () => listForm(cur()));
     on('add-item', () => itemForm());
     on('copy-link', copyLink);
     on('bb-copy', copyLink);
